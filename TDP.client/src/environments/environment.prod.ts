@@ -3,7 +3,7 @@ export const environment = {
   production: true,
   
   // API Configuration
-  apiUrl: 'https://your-production-domain.com/api', // Update with your production URL
+  apiUrl: 'https://tdpweb20251018015650-hpe8cabvhtcra7ag.centralus-01.azurewebsites.net/api', // Update with your production URL
   apiTimeout: 15000, // 15 seconds (faster for production)
   
   // App Information

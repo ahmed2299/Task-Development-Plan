@@ -1,4 +1,4 @@
-using TDP.BLL;
+﻿using TDP.BLL;
 using TDP.BLL.Services;
 using TDP.BLL.Repository;
 using Microsoft.EntityFrameworkCore;
@@ -28,19 +28,35 @@ namespace TDP.Web
             
             var builder = WebApplication.CreateBuilder(args);
 
-            // Register DbContext
+            // Register DbContext with retry policy for Azure
             builder.Services.AddDbContext<TdpDbContext>(options =>
-                options.UseSqlServer(builder.Configuration.GetConnectionString("TdpDatabase")));
+            {
+                var connectionString = builder.Configuration.GetConnectionString("TdpDatabase");
+                options.UseSqlServer(connectionString, sqlOptions =>
+                {
+                    sqlOptions.EnableRetryOnFailure(
+                        maxRetryCount: 3,
+                        maxRetryDelay: TimeSpan.FromSeconds(30),
+                        errorNumbersToAdd: null);
+                });
+            });
 
             // Register Repository and Services dynamically
             builder.Services.AddBLLServices();
 
-            // Configure Hangfire
+            // Configure Hangfire with retry policy
             builder.Services.AddHangfire(config => config
                 .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
                 .UseSimpleAssemblyNameTypeSerializer()
                 .UseRecommendedSerializerSettings()
-                .UseSqlServerStorage(builder.Configuration.GetConnectionString("TdpDatabase")));
+                .UseSqlServerStorage(builder.Configuration.GetConnectionString("TdpDatabase"), new Hangfire.SqlServer.SqlServerStorageOptions
+                {
+                    CommandBatchMaxTimeout = TimeSpan.FromMinutes(5),
+                    SlidingInvisibilityTimeout = TimeSpan.FromMinutes(5),
+                    QueuePollInterval = TimeSpan.Zero,
+                    UseRecommendedIsolationLevel = true,
+                    DisableGlobalLocks = true
+                }));
 
             builder.Services.AddHangfireServer();
 
@@ -74,9 +90,13 @@ namespace TDP.Web
                 options.AddPolicy("AllowAngularApp",
                     policy =>
                     {
-                        policy.WithOrigins("http://localhost:4200")
+                        policy.WithOrigins(
+                                "http://localhost:4200",
+                                "https://tdpweb20251018015650-hpe8cabvhtcra7ag.centralus-01.azurewebsites.net"
+                              )
                               .AllowAnyHeader()
-                              .AllowAnyMethod();
+                              .AllowAnyMethod()
+                              .AllowCredentials();
                     });
                 
             });
@@ -116,19 +136,36 @@ namespace TDP.Web
 
             var app = builder.Build();
 
-            // Automatic database migration on startup
+            // Automatic database migration on startup with better error handling
             using (var scope = app.Services.CreateScope())
             {
                 var services = scope.ServiceProvider;
                 try
                 {
                     var context = services.GetRequiredService<TdpDbContext>();
-                    context.Database.Migrate();
+                    var logger = services.GetRequiredService<ILogger<Program>>();
+                    
+                    logger.LogInformation("Starting database migration...");
+                    
+                    // Test connection first
+                    if (context.Database.CanConnect())
+                    {
+                        logger.LogInformation("Database connection successful. Running migrations...");
+                        context.Database.Migrate();
+                        logger.LogInformation("Database migration completed successfully.");
+                    }
+                    else
+                    {
+                        logger.LogError("Cannot connect to database. Please check your connection string.");
+                    }
                 }
                 catch (Exception ex)
                 {
                     var logger = services.GetRequiredService<ILogger<Program>>();
-                    logger.LogError(ex, "An error occurred while migrating the database.");
+                    logger.LogError(ex, "An error occurred while migrating the database. Error: {ErrorMessage}", ex.Message);
+                    
+                    // Don't stop the application if migration fails
+                    // This allows the app to start even if database is not available
                 }
             }
 
@@ -161,7 +198,15 @@ namespace TDP.Web
             app.UseAuthentication();
             app.UseAuthorization();
 
+            // 👇 Add these for Angular
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+
             app.MapControllers();
+
+            // 👇 Fallback for Angular client-side routes
+            app.MapFallbackToFile("index.html");
+
 
             app.Run();
         }
