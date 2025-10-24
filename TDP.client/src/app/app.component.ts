@@ -64,9 +64,16 @@ export class AppComponent implements OnInit, OnDestroy {
           console.log('Token validation check: Token is valid');
         }
       } else {
-        // Token has expired, redirect to login
-        console.log('Token validation check: Token expired, redirecting to login');
-        this.router.navigate(['/login']);
+        // Token has expired, but only redirect if user is on a protected route
+        const currentUrl = this.router.url;
+        const isOnPublicRoute = currentUrl === '/login' || currentUrl === '/register';
+        
+        if (!isOnPublicRoute) {
+          console.log('Token validation check: Token expired, redirecting to login');
+          this.router.navigate(['/login']);
+        } else {
+          console.log('Token validation check: Token expired, but user is on public route, no redirect needed');
+        }
       }
     });
   }
